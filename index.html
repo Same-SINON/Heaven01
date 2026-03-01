@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chrome Infinity Atmos - WebGPU</title>
+    
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #020202;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            cursor: default;
+        }
+
+        #ui-container {
+            position: fixed;
+            bottom: 30px;
+            right: 30px;
+            display: flex;
+            align-items: flex-end;
+            justify-content: flex-end;
+            z-index: 100;
+        }
+
+        #color-trigger {
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            cursor: pointer;
+            transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275), opacity 0.5s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            position: absolute;
+            bottom: 0;
+            right: 0;
+        }
+
+        #color-trigger:hover {
+            transform: scale(1.1);
+            border-color: rgba(255, 255, 255, 0.5);
+        }
+
+        #controls-panel {
+            position: absolute;
+            bottom: 0;
+            right: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+            background: rgba(15, 15, 15, 0.6);
+            backdrop-filter: blur(15px);
+            padding: 20px;
+            border-radius: 24px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+            opacity: 0;
+            pointer-events: none;
+            transform: scale(0.5) translateY(20px) translateX(20px);
+            transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            transform-origin: bottom right;
+        }
+
+        #controls-panel.active {
+            opacity: 1;
+            pointer-events: auto;
+            transform: scale(1) translateY(0) translateX(0);
+        }
+
+        canvas#color-wheel {
+            border-radius: 50%;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            cursor: crosshair;
+            background: #000;
+        }
+
+        #slider-wrapper {
+            display: flex;
+            align-items: center;
+            width: 100%;
+            padding: 0 10px;
+            box-sizing: border-box;
+        }
+
+        #brightness-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            flex-grow: 1;
+            height: 4px;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 2px;
+            outline: none;
+            margin-left: 15px;
+        }
+
+        #brightness-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #fff;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(255, 255, 255, 0.8);
+        }
+
+        #loading {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-family: monospace;
+            font-size: 1.2rem;
+            pointer-events: none;
+            transition: opacity 0.5s;
+            z-index: 200;
+            letter-spacing: 2px;
+            text-shadow: 0 0 10px rgba(255,255,255,0.5);
+        }
+        
+        #error-msg {
+            display: none;
+            color: #ff5555;
+            position: fixed;
+            top: 60%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-family: monospace;
+            text-align: center;
+            background: rgba(0,0,0,0.8);
+            padding: 20px;
+            border-radius: 10px;
+        }
+    </style>
+
+    <!-- Modern WebGPU/TSL Import Map - Pointing to latest stable release -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three/build/three.webgpu.js",
+                "three/webgpu": "https://cdn.jsdelivr.net/npm/three/build/three.webgpu.js",
+                "three/tsl": "https://cdn.jsdelivr.net/npm/three/build/three.tsl.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="loading">GENERATING WEBGPU ATMOSPHERE...</div>
+    <div id="error-msg">WebGPU failed to initialize. Make sure your browser supports WebGPU.</div>
+
+    <div id="ui-container">
+        <div id="controls-panel">
+            <canvas id="color-wheel" width="180" height="180"></canvas>
+            <div id="slider-wrapper">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+                <input type="range" id="brightness-slider" min="0.2" max="3" step="0.1" value="1">
+            </div>
+        </div>
+        <div id="color-trigger">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a10 10 0 0 1 10 10"></path></svg>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three/webgpu';
+        import { vec3, Fn, time, texture3D, screenUV, uniform, screenCoordinate, pass } from 'three/tsl';
+        import { bayer16 } from 'three/addons/tsl/math/Bayer.js';
+        import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
+        import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
+        import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
+
+        let scene, camera, renderer, renderPipeline, object;
+        let spotLights = [], ptLights = [];
+        
+        // Render layers logic to isolate fog volumes
+        const LAYER_VOLUMETRIC_LIGHTING = 10;
+        let volumetricLightingIntensity;
+        
+        // Raycaster Setup
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        let isHovering = false;
+        let hitBox;
+        
+        // Interaction State
+        let isDragging = false;
+        let previousMouse = { x: 0, y: 0 };
+        let rotationVelocity = { x: 0.005, y: 0.005 };
+        let lastInteractionTime = performance.now();
+        
+        // Colors & Brightness
+        let targetColor = new THREE.Color(0x00ffff);
+        let currentColor = new THREE.Color(0x00ffff);
+        let fogColor = new THREE.Color(0x020202);
+        let brightnessScale = 1.0;
+        
+        // UI State
+        let uiTimer = null;
+        const colorTrigger = document.getElementById('color-trigger');
+        const controlsPanel = document.getElementById('controls-panel');
+        const brightnessSlider = document.getElementById('brightness-slider');
+        const colorCanvas = document.getElementById('color-wheel');
+        const ctx = colorCanvas.getContext('2d', { willReadFrequently: true });
+        const loadingScreen = document.getElementById('loading');
+        const errorMsg = document.getElementById('error-msg');
+
+        // Noise Generator for True Raymarched Volume
+        function createTexture3D() {
+            let i = 0;
+            const size = 128;
+            const data = new Uint8Array( size * size * size );
+            const scale = 10;
+            const perlin = new ImprovedNoise();
+            const repeatFactor = 5.0;
+
+            for ( let z = 0; z < size; z ++ ) {
+                for ( let y = 0; y < size; y ++ ) {
+                    for ( let x = 0; x < size; x ++ ) {
+                        const nx = ( x / size ) * repeatFactor;
+                        const ny = ( y / size ) * repeatFactor;
+                        const nz = ( z / size ) * repeatFactor;
+                        const noiseValue = perlin.noise( nx * scale, ny * scale, nz * scale );
+                        data[ i ] = ( 128 + 128 * noiseValue );
+                        i ++;
+                    }
+                }
+            }
+
+            const texture = new THREE.Data3DTexture( data, size, size, size );
+            texture.format = THREE.RedFormat;
+            texture.minFilter = THREE.LinearFilter;
+            texture.magFilter = THREE.LinearFilter;
+            texture.wrapS = THREE.RepeatWrapping;
+            texture.wrapT = THREE.RepeatWrapping;
+            texture.unpackAlignment = 1;
+            texture.needsUpdate = true;
+
+            return texture;
+        }
+
+        async function init() {
+            try {
+                // Main Engine Setup
+                renderer = new THREE.WebGPURenderer({ antialias: true, alpha: false });
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.toneMapping = THREE.ACESFilmicToneMapping;
+                renderer.toneMappingExposure = 1.5;
+                renderer.shadowMap.enabled = true;
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                document.body.appendChild(renderer.domElement);
+
+                scene = new THREE.Scene();
+                scene.background = fogColor;
+
+                // Framed correctly to see full beams
+                camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+                camera.position.set(0, 0, 13); 
+
+                // Wait for WebGPU context
+                await renderer.init();
+
+                // 1. PHYSICAL MIRROR FLOOR
+                const floorGeo = new THREE.PlaneGeometry(100, 100);
+                const floorMat = new THREE.MeshPhysicalMaterial({ 
+                    color: 0x020202,
+                    metalness: 0.9,
+                    roughness: 0.1,
+                    clearcoat: 1.0,
+                    clearcoatRoughness: 0.05
+                });
+                const floor = new THREE.Mesh(floorGeo, floorMat);
+                floor.rotation.x = -Math.PI / 2;
+                floor.position.y = -4.0;
+                floor.receiveShadow = true;
+                scene.add(floor);
+
+                // 2. CHROME OBJECT (SVG)
+                const material = new THREE.MeshPhysicalMaterial({
+                    color: 0xffffff,
+                    metalness: 1.0,
+                    roughness: 0.1, 
+                    clearcoat: 1.0,
+                    clearcoatRoughness: 0.05
+                });
+
+                object = new THREE.Group();
+                scene.add(object);
+
+                const svgString = `<svg id="a" data-name="Layer 1" xmlns="http://www.w3.org/2000/svg" width="2888" height="1911" viewBox="0 0 2888 1911">
+                    <g>
+                        <path d="m881.219,1144.613c0,393.134-731.846,461.075-881.219-6.116l21.813.637s87.815,305.023,467.339,305.023c285.432,0,308.963-441.72-51.992-568.436-179.492-63.025-386.618-33.764-388.691-209.435-4.443-371.632,655.553-320.425,777.249-95.648h-172.503c-32.948-76.856-118.408-152.141-247.004-152.141-261.916,0-256.629,351.315,18.096,433.664,202.298,60.67,456.884,50.956,456.914,292.451Z" />
+                        <path d="m1595.77,1456.742h-137.23l-146.262-356.275h-101.897c-299.751,0-479.481,356.275-479.481,356.275l344.34-838.659c-121.207,291.015-114.869,460.822,135.423,460.822h92.745l-208.695-508.298-363.813,886.135h-24.034l375.837-915.381-56.598-137.838h137.2l432.464,1053.219Z" />
+                        <path d="m1402.233,998.466l84.354,1.792c136.173,0,324.209-14.29,447.382,284.721l-.236-1.022,71.177,172.785h24.002l-433.408-1052.078h-23.972c103.002,250.025,114.966,569.413-108.356,569.413l-71.236-.785" />
+                        <path d="m2694.285,1332.174v124.598h24.671V403.554h-24.671v24.656c0,279.582-219.823,439.646-445.949,439.646v24.642c226.126,0,445.949,160.079,445.949,439.676Zm-153.014-903.98h153.014v-24.641h-656.356v397.783l12.351.518c0-193.368,228.304-373.542,490.991-373.66Zm-535.649,630.765v397.812h688.663v-24.671h-185.144c-262.761,0-491.17-180.232-491.17-373.66l-12.349.519Z" />
+                        <path d="m2888,1385.425c0,40.767-33.037,73.805-73.818,73.805s-73.82-33.037-73.82-73.805,33.053-73.82,73.82-73.82,73.805,33.037,73.818,73.82Z" />
+                    </g>
+                    <g id="b" data-name="Layer 2">
+                        <path d="m704.805,322c-2.869-69.367-38.354-116.726-99.409-146.483-16.674-8.127-34.859-10.892-53.269-12.176-2.091-.146-4.084-1.708-6.122-2.613,1.95-.755,3.881-2.112,5.854-2.177,78.103-2.557,137.923-67.735,149.447-127.236,1.58-8.16,2.043-16.531,3.246-24.772.327-2.242,1.467-4.365,2.234-6.543.873,2.067,2.443,4.109,2.517,6.204,2.739,76.968,65.351,134.504,120.56,147.466,12.429,2.918,25.41,3.485,38.137,5.135v4.295c-17.903.761-35.827,2.328-52.382,9.521-65.33,28.386-103.193,76.641-106.519,149.379h-4.295Z" />
+                        <path d="m1888.418,394c-2.067-49.978-27.634-84.101-71.624-105.541-12.013-5.855-25.115-7.847-38.38-8.772-1.507-.105-2.942-1.231-4.411-1.883,1.405-.544,2.796-1.522,4.218-1.568,56.273-1.842,99.373-48.803,107.676-91.673,1.139-5.879,1.472-11.911,2.339-17.848.236-1.615,1.057-3.145,1.61-4.714.629,1.489,1.76,2.961,1.814,4.47,1.974,55.455,47.085,96.909,86.863,106.249,8.955,2.102,18.308,2.511,27.477,3.7v3.094c-12.899.548-25.813,1.677-37.741,6.86-47.07,20.452-74.35,55.22-76.747,107.627h-3.094Z" />
+                        <path d="m1149.418,1786c-2.067-49.978-27.634-84.101-71.624-105.541-12.013-5.855-25.115-7.847-38.38-8.772-1.507-.105-2.942-1.231-4.411-1.883,1.405-.544,2.796-1.522,4.218-1.568,56.273-1.842,99.373-48.803,107.676-91.673,1.139-5.879,1.472-11.911,2.339-17.848.236-1.615,1.057-3.145,1.61-4.714.629,1.489,1.76,2.961,1.814,4.47,1.974,55.455,47.085,96.909,86.863,106.249,8.955,2.102,18.308,2.511,27.477,3.7v3.094c-12.899.548-25.813,1.677-37.741,6.86-47.07,20.452-74.35,55.22-76.747,107.627h-3.094Z" />
+                        <path d="m2347.065,1911c-3.18-76.907-42.524-129.414-110.214-162.406-18.486-9.01-38.648-12.076-59.059-13.499-2.319-.162-4.528-1.894-6.788-2.897,2.162-.837,4.303-2.342,6.49-2.413,86.592-2.835,152.915-75.098,165.692-141.067,1.752-9.047,2.266-18.328,3.599-27.465.363-2.486,1.627-4.84,2.477-7.254.967,2.292,2.708,4.556,2.791,6.879,3.037,85.335,72.455,149.124,133.665,163.496,13.78,3.235,28.172,3.864,42.282,5.693v4.761c-19.849.843-39.722,2.581-58.076,10.556-72.431,31.472-114.41,84.972-118.098,165.617h-4.761Z" />
+                    </g>
+                </svg>`;
+
+                const loader = new SVGLoader();
+                const svgData = loader.parse(svgString);
+
+                svgData.paths.forEach((path) => {
+                    const shapes = path.toShapes(true);
+                    shapes.forEach((shape) => {
+                        const geometry = new THREE.ExtrudeGeometry(shape, {
+                            depth: 100,
+                            bevelEnabled: true,
+                            bevelThickness: 15,
+                            bevelSize: 10,
+                            bevelSegments: 3
+                        });
+                        const mesh = new THREE.Mesh(geometry, material);
+                        mesh.castShadow = true;
+                        mesh.receiveShadow = true;
+                        object.add(mesh);
+                    });
+                });
+
+                const box3 = new THREE.Box3().setFromObject(object);
+                const center = new THREE.Vector3();
+                box3.getCenter(center);
+                object.children.forEach(c => c.position.sub(center));
+                object.scale.set(0.0015, -0.0015, 0.0015);
+
+                // Invisible drag bounds
+                const hitGeo = new THREE.SphereGeometry(4.5, 32, 32);
+                const hitMat = new THREE.MeshBasicMaterial({ visible: false }); 
+                hitBox = new THREE.Mesh(hitGeo, hitMat);
+                scene.add(hitBox);
+
+                // 3. TSL RAYMARCHED VOLUMETRIC SCATTERING BOX
+                const noiseTexture3D = createTexture3D();
+                const smokeAmount = uniform( 1.5 );
+
+                const volumetricMaterial = new THREE.VolumeNodeMaterial();
+                volumetricMaterial.steps = 16;
+                volumetricMaterial.offsetNode = bayer16( screenCoordinate ); 
+                volumetricMaterial.scatteringNode = Fn( ( { positionRay } ) => {
+                    const timeScaled = vec3( time, 0, time.mul( .3 ) );
+                    const sampleGrain = ( scale, timeScale = 1 ) => texture3D( noiseTexture3D, positionRay.add( timeScaled.mul( timeScale ) ).mul( scale ).mod( 1 ), 0 ).r.add( .5 );
+                    
+                    let density = sampleGrain( .1 );
+                    density = density.mul( sampleGrain( .05, 1 ) );
+                    density = density.mul( sampleGrain( .02, 2 ) );
+
+                    return smokeAmount.mix( 1, density );
+                } );
+
+                // Massively thick volume enclosing the scene
+                const volumetricMesh = new THREE.Mesh( new THREE.BoxGeometry( 50, 50, 50 ), volumetricMaterial );
+                volumetricMesh.position.y = 0;
+                volumetricMesh.receiveShadow = true;
+                
+                // Safely handle layers for WebGPU compatibility
+                if (volumetricMesh.layers) {
+                    volumetricMesh.layers.disableAll();
+                    volumetricMesh.layers.enable( LAYER_VOLUMETRIC_LIGHTING );
+                }
+                scene.add( volumetricMesh );
+
+                // 4. LIGHTS
+                const ambient = new THREE.HemisphereLight( 0xffffff, 0x111111, 0.6 );
+                scene.add( ambient );
+
+                // Pseudo-Area lights for brilliant, sharp metallic reflections
+                const ptLightFront = new THREE.PointLight(0xffffff, 150);
+                ptLightFront.position.set(0, 2, 4);
+                scene.add(ptLightFront);
+                ptLights.push(ptLightFront);
+
+                const ptLightLeft = new THREE.PointLight(0xffffff, 100);
+                ptLightLeft.position.set(-4, 0, -2);
+                scene.add(ptLightLeft);
+                ptLights.push(ptLightLeft);
+
+                const ptLightRight = new THREE.PointLight(0xffffff, 100);
+                ptLightRight.position.set(4, 0, -2);
+                scene.add(ptLightRight);
+                ptLights.push(ptLightRight);
+
+                // Volumetric Crossing Spotlights
+                const lightConfigs = [
+                    { pos: new THREE.Vector3(-4, -3.5, -2), target: new THREE.Vector3(4, 4, 0) },
+                    { pos: new THREE.Vector3(4, -3.5, -2), target: new THREE.Vector3(-4, 4, 0) }
+                ];
+
+                lightConfigs.forEach((cfg) => {
+                    const spotLight = new THREE.SpotLight( targetColor, 350 ); 
+                    spotLight.position.copy(cfg.pos);
+                    spotLight.target.position.copy(cfg.target);
+                    spotLight.angle = 0.15; 
+                    spotLight.penumbra = 0.3;
+                    spotLight.decay = 2;
+                    spotLight.distance = 40;
+                    
+                    // Essential for God Rays: Cast shadows onto the volume
+                    spotLight.castShadow = true;
+                    spotLight.shadow.mapSize.width = 1024;
+                    spotLight.shadow.mapSize.height = 1024;
+                    spotLight.shadow.camera.near = 0.5;
+                    spotLight.shadow.camera.far = 25;
+                    spotLight.shadow.bias = -0.001;
+
+                    // Safely assign light to Volume Layer
+                    if (spotLight.layers) {
+                        spotLight.layers.enable( LAYER_VOLUMETRIC_LIGHTING );
+                    }
+                    
+                    scene.add( spotLight );
+                    scene.add( spotLight.target );
+                    spotLights.push( spotLight );
+                });
+
+                // 5. POST PROCESSING & COMPOSITING
+                renderPipeline = new THREE.RenderPipeline( renderer );
+
+                volumetricLightingIntensity = uniform( 1.5 );
+                const volumetricLayer = new THREE.Layers();
+                volumetricLayer.disableAll();
+                volumetricLayer.enable( LAYER_VOLUMETRIC_LIGHTING );
+
+                // Render main solid scene & get depth data
+                const scenePass = pass( scene, camera );
+                const sceneDepth = scenePass.getTextureNode( 'depth' );
+                
+                // Allow volumetric material to respect physical depths
+                volumetricMaterial.depthNode = sceneDepth.sample( screenUV );
+
+                // Render Volume exclusively, scaled down for massive performance boost
+                const volumetricPass = pass( scene, camera, { depthBuffer: false } );
+                volumetricPass.name = 'Volumetric Rays';
+                volumetricPass.setLayers( volumetricLayer );
+                volumetricPass.setResolutionScale( 0.35 );
+
+                // Denoise/blur the volume beautifully
+                const denoiseStrength = uniform( 0.8 );
+                const blurredVolumetricPass = gaussianBlur( volumetricPass, denoiseStrength );
+
+                // Add blurred volume ON TOP of solid scene pass
+                const scenePassColor = scenePass.add( blurredVolumetricPass.mul( volumetricLightingIntensity ) );
+                renderPipeline.outputNode = scenePassColor;
+
+                // Setup Interaction
+                setupColorWheel();
+
+                window.addEventListener('mousedown', onMouseDown);
+                window.addEventListener('mousemove', onMouseMove);
+                window.addEventListener('mouseup', onMouseUp);
+                
+                window.addEventListener('touchstart', (e) => onMouseDown(e.touches[0]), {passive: false});
+                window.addEventListener('touchmove', (e) => onMouseMove(e.touches[0]), {passive: false});
+                window.addEventListener('touchend', onMouseUp);
+                window.addEventListener('resize', onWindowResize);
+                
+                // Start Engine
+                loadingScreen.style.opacity = '0';
+                setTimeout(() => { loadingScreen.style.display = 'none'; }, 500);
+
+                renderer.setAnimationLoop( animate );
+
+            } catch(e) {
+                console.error(e);
+                loadingScreen.style.display = 'none';
+                errorMsg.style.display = 'block';
+            }
+        }
+
+        function setupColorWheel() {
+            const radius = colorCanvas.width / 2;
+            for(let y = 0; y < colorCanvas.height; y++) {
+                for(let x = 0; x < colorCanvas.width; x++) {
+                    const dx = x - radius;
+                    const dy = y - radius;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
+                    if (dist <= radius) {
+                        const angle = Math.atan2(dy, dx) + Math.PI;
+                        const hue = (angle / (Math.PI * 2)) * 360;
+                        const saturation = (dist / radius) * 100;
+                        ctx.fillStyle = `hsl(${hue}, ${saturation}%, 50%)`;
+                        ctx.fillRect(x, y, 1, 1);
+                    }
+                }
+            }
+
+            colorTrigger.addEventListener('click', (e) => {
+                e.stopPropagation();
+                controlsPanel.classList.add('active');
+                colorTrigger.style.opacity = '0';
+                resetUITimer();
+            });
+
+            brightnessSlider.addEventListener('input', (e) => {
+                brightnessScale = parseFloat(e.target.value);
+                // Dynamically sync WebGPU intensity uniforms
+                if (volumetricLightingIntensity) volumetricLightingIntensity.value = 1.5 * brightnessScale;
+                ptLights.forEach(pt => pt.intensity = 100 * brightnessScale);
+                spotLights.forEach(sl => sl.intensity = 350 * brightnessScale);
+                resetUITimer();
+            });
+
+            colorCanvas.addEventListener('mousedown', pickColor);
+            colorCanvas.addEventListener('mousemove', (e) => {
+                if (e.buttons === 1) pickColor(e);
+                resetUITimer();
+            });
+            
+            colorCanvas.addEventListener('touchstart', (e) => { pickColor(e.touches[0]); }, {passive: false});
+            colorCanvas.addEventListener('touchmove', (e) => { pickColor(e.touches[0]); resetUITimer(); }, {passive: false});
+        }
+
+        function pickColor(e) {
+            const rect = colorCanvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            if(x >= 0 && x < colorCanvas.width && y >= 0 && y < colorCanvas.height) {
+                const pixel = ctx.getImageData(x, y, 1, 1).data;
+                if (pixel[3] > 0) { 
+                    targetColor.setRGB(pixel[0]/255, pixel[1]/255, pixel[2]/255);
+                }
+            }
+        }
+
+        function resetUITimer() {
+            if (uiTimer) clearTimeout(uiTimer);
+            uiTimer = setTimeout(() => {
+                controlsPanel.classList.remove('active');
+                colorTrigger.style.opacity = '1';
+            }, 1000);
+        }
+
+        function onMouseDown(e) {
+            if(controlsPanel.contains(e.target) || colorTrigger.contains(e.target)) return;
+            
+            if (isHovering) {
+                isDragging = true;
+                document.body.style.cursor = 'grabbing';
+                previousMouse.x = e.clientX;
+                previousMouse.y = e.clientY;
+                lastInteractionTime = performance.now();
+            }
+        }
+
+        function onMouseMove(e) {
+            if (isDragging) {
+                const dx = e.clientX - previousMouse.x;
+                const dy = e.clientY - previousMouse.y;
+                
+                rotationVelocity.y = dx * 0.002;
+                rotationVelocity.x = dy * 0.002;
+                
+                previousMouse.x = e.clientX;
+                previousMouse.y = e.clientY;
+                lastInteractionTime = performance.now();
+            } else {
+                mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+                mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+                
+                raycaster.setFromCamera(mouse, camera);
+                
+                if (hitBox) {
+                    const intersects = raycaster.intersectObject(hitBox);
+                    if (intersects.length > 0) {
+                        isHovering = true;
+                        document.body.style.cursor = 'grab';
+                    } else {
+                        isHovering = false;
+                        document.body.style.cursor = 'default';
+                    }
+                }
+            }
+
+            if(!isDragging && controlsPanel.classList.contains('active')) {
+                resetUITimer();
+            }
+        }
+
+        function onMouseUp() {
+            isDragging = false;
+            document.body.style.cursor = isHovering ? 'grab' : 'default';
+            lastInteractionTime = performance.now();
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            const t = performance.now() * 0.001;
+
+            if (object) {
+                object.rotation.x += rotationVelocity.x;
+                object.rotation.y += rotationVelocity.y;
+
+                if (!isDragging) {
+                    if (performance.now() - lastInteractionTime > 3000) {
+                        object.rotation.x = THREE.MathUtils.lerp(object.rotation.x, 0, 0.03);
+                        object.rotation.y = THREE.MathUtils.lerp(object.rotation.y, 0, 0.03);
+                        rotationVelocity.x = THREE.MathUtils.lerp(rotationVelocity.x, 0, 0.1);
+                        rotationVelocity.y = THREE.MathUtils.lerp(rotationVelocity.y, 0, 0.1);
+                    } else {
+                        rotationVelocity.x *= 0.98;
+                        rotationVelocity.y *= 0.98;
+                    }
+                }
+
+                object.position.y = Math.sin(t * 0.5) * 0.1;
+                object.position.x = Math.cos(t * 0.3) * 0.1;
+                if (hitBox) hitBox.position.copy(object.position);
+            }
+
+            // Dynamically sync lights to UI target colors
+            currentColor.lerp(targetColor, 0.05);
+            spotLights.forEach(l => l.color.copy(currentColor));
+            ptLights.forEach(l => l.color.copy(currentColor));
+
+            // Execute TSL Post-Processing Output Node
+            if(renderPipeline) renderPipeline.render();
+        }
+
+        // Initialize safely bridging top-level async requirements
+        init().catch(e => {
+            console.error(e);
+            loadingScreen.style.display = 'none';
+            errorMsg.style.display = 'block';
+        });
+
+    </script>
+</body>
+</html>
